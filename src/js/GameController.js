@@ -1,5 +1,5 @@
 import themes from './themes';
-import { generateTeam } from './generators';
+import { generateTeam, getPlayerPositions, getEnemyPositions, getRandomPosition } from './generators';
 import PositionedCharacter from './PositionedCharacter';
 import Bowman from './characters/Bowman';
 import Swordsman from './characters/Swordsman';
@@ -9,7 +9,7 @@ import Undead from './characters/Undead';
 import Daemon from './characters/Daemon';
 import GamePlay from './GamePlay';
 import { formatCharacterInfo, canMove, canAttack } from './utils';
-import GameState from './GameState';
+import GameState, { AI } from './GameState';
 import cursors from './cursors';
 
 export default class GameController {
@@ -29,6 +29,7 @@ export default class GameController {
             undead: Undead,
             daemon: Daemon,
         };
+        this.ai = new AI(this.boardSize);
     }
 
     init() {
@@ -69,12 +70,12 @@ export default class GameController {
             const enemyLevel = this.gameState.level;
             const enemyTeam = generateTeam([Vampire, Undead, Daemon], enemyLevel, enemyCount);
 
-            const playerPositions = this.getPlayerPositions();
+            const playerPositions = getPlayerPositions(this.boardSize);
             const usedPositions = new Set();
 
             const players = this.positionedCharacters.filter(p => [Bowman, Swordsman, Magician].some(type => p.character instanceof type));
             players.forEach(p => {
-                p.position = this.getRandomPosition(playerPositions, usedPositions);
+                p.position = getRandomPosition(playerPositions, usedPositions);
             });
             this.positionedCharacters = players;
             this.placeTeam(enemyTeam, 'enemy', usedPositions);
@@ -85,37 +86,11 @@ export default class GameController {
     }
 
     placeTeam(team, type, usedPositions = new Set()) {
-        const positions = type === 'player' ? this.getPlayerPositions() : this.getEnemyPositions();
+        const positions = type === 'player' ? getPlayerPositions(this.boardSize) : getEnemyPositions(this.boardSize);
         for (const character of team.characters) {
-            const position = this.getRandomPosition(positions, usedPositions);
+            const position = getRandomPosition(positions, usedPositions);
             this.positionedCharacters.push(new PositionedCharacter(character, position));
         }
-    }
-
-    getPlayerPositions() {
-        const positions = [];
-        for (let row = 0; row < this.boardSize; row++) {
-            positions.push(row * this.boardSize); // столбец 0
-            positions.push(row * this.boardSize + 1); // столбец 1
-        }
-        return positions;
-    }
-
-    getEnemyPositions() {
-        const positions = [];
-        for (let row = 0; row < this.boardSize; row++) {
-            positions.push(row * this.boardSize + this.boardSize - 2); // столбец 6
-            positions.push(row * this.boardSize + this.boardSize - 1); // столбец 7
-        }
-        return positions;
-    }
-
-    getRandomPosition(availablePositions, usedPositions) {
-        const freePositions = availablePositions.filter(pos => !usedPositions.has(pos));
-        const randomIndex = Math.floor(Math.random() * freePositions.length);
-        const position = freePositions[randomIndex];
-        usedPositions.add(position);
-        return position;
     }
 
     onCellClick(index) {
@@ -215,9 +190,17 @@ export default class GameController {
         if (target.character.health <= 0) {
             this.positionedCharacters = this.positionedCharacters.filter(p => p.position !== targetPosition);
         }
-        this.gamePlay.deselectCell(this.selectedCell);
-        this.selectedCell = null;
+        if (this.selectedCell !== null) {
+            this.gamePlay.deselectCell(this.selectedCell);
+            this.selectedCell = null;
+        }
         this.gamePlay.redrawPositions(this.positionedCharacters);
+
+        const playersLeft = this.positionedCharacters.filter(p => [Bowman, Swordsman, Magician].some(type => p.character instanceof type)).length;
+        if (playersLeft === 0) {
+            this.gameOver('Game Over!');
+            return;
+        }
 
         const enemyLeft = this.positionedCharacters.filter(p => [Vampire, Undead, Daemon].some(type => p.character instanceof type)).length;
         if (enemyLeft === 0) {
@@ -237,8 +220,10 @@ export default class GameController {
             this.gameState.maxScore = this.gameState.score;
         }
         this.stateService.save({ maxScore: this.gameState.maxScore });
-        this.gamePlay.deselectCell(this.selectedCell);
-        this.selectedCell = null;
+        if (this.selectedCell !== null) {
+            this.gamePlay.deselectCell(this.selectedCell);
+            this.selectedCell = null;
+        }
     }
 
     switchTurn() {
@@ -253,77 +238,20 @@ export default class GameController {
     async computerTurn() {
         if (this.gameState.turn !== 'computer') return;
 
-        const enemies = this.positionedCharacters.filter(p => [Vampire, Undead, Daemon].some(type => p.character instanceof type));
-        const players = this.positionedCharacters.filter(p => [Bowman, Swordsman, Magician].some(type => p.character instanceof type));
+        const action = this.ai.getBestAction(this.positionedCharacters);
 
-        if (players.length === 0) {
-            this.gameOver('Game Over!');
+        if (!action) {
+            this.switchTurn();
             return;
         }
 
-        let bestAttack = null;
-        for (const enemy of enemies) {
-            for (const player of players) {
-                if (canAttack(enemy.position, player.position, this.boardSize, enemy.character.attackRange)) {
-                    if (!bestAttack || player.character.health < bestAttack.target.character.health) {
-                        bestAttack = { attacker: enemy, target: player };
-                    }
-                }
-            }
-        }
-
-        if (bestAttack) {
-            // Атака
-            const { attacker, target } = bestAttack;
-            const damage = Math.max(attacker.character.attack - target.character.defence, attacker.character.attack * 0.1);
-            await this.gamePlay.showDamage(target.position, damage.toFixed(1));
-            target.character.health -= damage;
-            if (target.character.health <= 0) {
-                this.positionedCharacters = this.positionedCharacters.filter(p => p.position !== target.position);
-            }
+        if (action.type === 'attack') {
+            await this.attack(action.attacker, action.target.position);
+        } else if (action.type === 'move') {
+            action.character.position = action.to;
             this.gamePlay.redrawPositions(this.positionedCharacters);
-
-            if (this.positionedCharacters.filter(p => [Bowman, Swordsman, Magician].some(type => p.character instanceof type)).length === 0) {
-                this.gameOver('Game Over!');
-                return;
-            }
-        } else {
-            // Перемещение к ближайшему игроку
-            const enemyToMove = enemies[Math.floor(Math.random() * enemies.length)];
-            const nearestPlayer = players.reduce((prev, curr) => {
-                const distPrev = this.getDistance(enemyToMove.position, prev.position);
-                const distCurr = this.getDistance(enemyToMove.position, curr.position);
-                return distCurr < distPrev ? curr : prev;
-            });
-
-            const moveRange = enemyToMove.character.moveRange;
-            const possibleMoves = [];
-            for (let i = 0; i < this.boardSize ** 2; i++) {
-                if (!this.positionedCharacters.find(p => p.position === i) && canMove(enemyToMove.position, i, this.boardSize, moveRange)) {
-                    possibleMoves.push(i);
-                }
-            }
-
-            if (possibleMoves.length > 0) {
-                const bestMove = possibleMoves.reduce((prev, curr) => {
-                    const distPrev = this.getDistance(prev, nearestPlayer.position);
-                    const distCurr = this.getDistance(curr, nearestPlayer.position);
-                    return distCurr < distPrev ? curr : prev;
-                });
-                enemyToMove.position = bestMove;
-                this.gamePlay.redrawPositions(this.positionedCharacters);
-            }
+            this.switchTurn();
         }
-
-        this.switchTurn();
-    }
-
-    getDistance(pos1, pos2) {
-        const x1 = pos1 % this.boardSize;
-        const y1 = Math.floor(pos1 / this.boardSize);
-        const x2 = pos2 % this.boardSize;
-        const y2 = Math.floor(pos2 / this.boardSize);
-        return Math.sqrt((x1 - x2) ** 2 + (y1 - y2) ** 2);
     }
 
     onNewGame() {

@@ -87,3 +87,11 @@ export function canAttack(fromIndex, toIndex, boardSize, attackRange) {
 
   return rowDiff <= attackRange && colDiff <= attackRange;
 }
+
+export function getDistance(pos1, pos2, boardSize) {
+  const x1 = pos1 % boardSize;
+  const y1 = Math.floor(pos1 / boardSize);
+  const x2 = pos2 % boardSize;
+  const y2 = Math.floor(pos2 / boardSize);
+  return Math.sqrt((x1 - x2) ** 2 + (y1 - y2) ** 2);
+}

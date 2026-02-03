@@ -36,3 +36,29 @@ export function generateTeam(allowedTypes, maxLevel, characterCount) {
 
     return new Team(characters);
 }
+
+export function getPlayerPositions(boardSize) {
+    const positions = [];
+    for (let row = 0; row < boardSize; row++) {
+        positions.push(row * boardSize);
+        positions.push(row * boardSize + 1);
+    }
+    return positions;
+}
+
+export function getEnemyPositions(boardSize) {
+    const positions = [];
+    for (let row = 0; row < boardSize; row++) {
+        positions.push(row * boardSize + boardSize - 2);
+        positions.push(row * boardSize + boardSize - 1);
+    }
+    return positions;
+}
+
+export function getRandomPosition(availablePositions, usedPositions) {
+    const freePositions = availablePositions.filter(pos => !usedPositions.has(pos));
+    const randomIndex = Math.floor(Math.random() * freePositions.length);
+    const position = freePositions[randomIndex];
+    usedPositions.add(position);
+    return position;
+}
