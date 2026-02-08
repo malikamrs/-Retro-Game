@@ -9,7 +9,9 @@ import Undead from './characters/Undead';
 import Daemon from './characters/Daemon';
 import GamePlay from './GamePlay';
 import { formatCharacterInfo, canMove, canAttack } from './utils';
-import GameState, { AI } from './GameState';
+import GameState from './GameState';
+import AI from './AI';
+import Team from './Team';
 import cursors from './cursors';
 
 export default class GameController {
@@ -57,23 +59,24 @@ export default class GameController {
             this.positionedCharacters = [];
             const playerTeam = generateTeam([Bowman, Swordsman], 1, 2);
             const enemyTeam = generateTeam([Vampire, Undead, Daemon], 1, 2);
+            this.gameState.userTeam = playerTeam;
+            this.gameState.botTeam = enemyTeam;
             this.placeTeam(playerTeam, 'player');
             this.placeTeam(enemyTeam, 'enemy');
         } else {
-            this.positionedCharacters.forEach(p => {
-                if ([Bowman, Swordsman, Magician].some(type => p.character instanceof type)) {
-                    p.character.levelUp();
-                }
-            });
+            const survivors = this.positionedCharacters.filter(p => this.gameState.userTeam.has(p.character));
+            this.gameState.userTeam = new Team(survivors.map(p => p.character));
+            this.gameState.userTeam.levelUp();
 
-            const enemyCount = this.positionedCharacters.filter(p => [Bowman, Swordsman, Magician].some(type => p.character instanceof type)).length;
+            const enemyCount = this.gameState.userTeam.characters.length;
             const enemyLevel = this.gameState.level;
             const enemyTeam = generateTeam([Vampire, Undead, Daemon], enemyLevel, enemyCount);
+            this.gameState.botTeam = enemyTeam;
 
             const playerPositions = getPlayerPositions(this.boardSize);
             const usedPositions = new Set();
 
-            const players = this.positionedCharacters.filter(p => [Bowman, Swordsman, Magician].some(type => p.character instanceof type));
+            const players = this.positionedCharacters.filter(p => this.gameState.userTeam.has(p.character));
             players.forEach(p => {
                 p.position = getRandomPosition(playerPositions, usedPositions);
             });
@@ -102,7 +105,7 @@ export default class GameController {
             const currentPositionedChar = this.positionedCharacters.find(p => p.position === this.selectedCell);
 
             if (positionedChar) {
-                const isPlayer = [Bowman, Swordsman, Magician].some(type => positionedChar.character instanceof type);
+                const isPlayer = this.gameState.userTeam.has(positionedChar.character);
                 if (isPlayer) {
                     this.gamePlay.deselectCell(this.selectedCell);
                     this.selectedCell = index;
@@ -122,7 +125,7 @@ export default class GameController {
                 GamePlay.showError('Недопустимое действие!');
             }
         } else if (positionedChar) {
-            const isPlayer = [Bowman, Swordsman, Magician].some(type => positionedChar.character instanceof type);
+            const isPlayer = this.gameState.userTeam.has(positionedChar.character);
             if (isPlayer) {
                 this.selectedCell = index;
                 this.gamePlay.selectCell(index);
@@ -145,7 +148,7 @@ export default class GameController {
             const { character } = currentPositionedChar;
 
             if (positionedChar) {
-                const isPlayer = [Bowman, Swordsman, Magician].some(type => positionedChar.character instanceof type);
+                const isPlayer = this.gameState.userTeam.has(positionedChar.character);
                 if (isPlayer) {
                     this.gamePlay.setCursor(cursors.pointer);
                 } else if (canAttack(this.selectedCell, index, this.boardSize, character.attackRange)) {
@@ -161,7 +164,7 @@ export default class GameController {
                 this.gamePlay.setCursor(cursors.notallowed);
             }
         } else if (positionedChar) {
-            const isPlayer = [Bowman, Swordsman, Magician].some(type => positionedChar.character instanceof type);
+            const isPlayer = this.gameState.userTeam.has(positionedChar.character);
             if (isPlayer) {
                 this.gamePlay.setCursor(cursors.pointer);
             }
@@ -196,15 +199,15 @@ export default class GameController {
         }
         this.gamePlay.redrawPositions(this.positionedCharacters);
 
-        const playersLeft = this.positionedCharacters.filter(p => [Bowman, Swordsman, Magician].some(type => p.character instanceof type)).length;
+        const playersLeft = this.gameState.userTeam.characters.filter(c => c.health > 0).length;
         if (playersLeft === 0) {
             this.gameOver('Game Over!');
             return;
         }
 
-        const enemyLeft = this.positionedCharacters.filter(p => [Vampire, Undead, Daemon].some(type => p.character instanceof type)).length;
+        const enemyLeft = this.gameState.botTeam.characters.filter(c => c.health > 0).length;
         if (enemyLeft === 0) {
-            this.gameState.score += this.positionedCharacters.reduce((sum, p) => sum + p.character.health, 0);
+            this.gameState.score += this.gameState.userTeam.characters.reduce((sum, c) => sum + c.health, 0);
             this.gameState.level += 1;
             this.startLevel();
             return;
@@ -238,7 +241,7 @@ export default class GameController {
     async computerTurn() {
         if (this.gameState.turn !== 'computer') return;
 
-        const action = this.ai.getBestAction(this.positionedCharacters);
+        const action = this.ai.getBestAction(this.positionedCharacters, this.gameState.botTeam, this.gameState.userTeam);
 
         if (!action) {
             this.switchTurn();
@@ -276,6 +279,21 @@ export default class GameController {
                     Object.assign(char, p.character);
                     return new PositionedCharacter(char, p.position);
                 });
+
+                const playerClasses = [Bowman, Swordsman, Magician];
+                const userChars = [];
+                const botChars = [];
+
+                this.positionedCharacters.forEach(p => {
+                    if (playerClasses.some(c => p.character instanceof c)) {
+                        userChars.push(p.character);
+                    } else {
+                        botChars.push(p.character);
+                    }
+                });
+
+                this.gameState.userTeam = new Team(userChars);
+                this.gameState.botTeam = new Team(botChars);
 
                 this.gamePlay.redrawPositions(this.positionedCharacters);
             }

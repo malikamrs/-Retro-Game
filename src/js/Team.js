@@ -23,4 +23,12 @@ export default class Team {
     addAll(characters) {
         this.characters.push(...characters);
     }
+
+    has(character) {
+        return this.characters.includes(character);
+    }
+
+    levelUp() {
+        this.characters.forEach(character => character.levelUp());
+    }
 }
